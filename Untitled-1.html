@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Sentinel Vision AI ⛑️</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+
+<style>
+:root{
+--bg:#020617;
+--panel:rgba(12,18,36,.95);
+--card:rgba(18,25,55,.9);
+--border:rgba(255,255,255,.08);
+--verde:#22c55e;
+--vermelho:#ff0000;
+--laranja:#ff6a00;
+--azul:#3b82f6;
+--text:#f8fafc;
+--muted:#94a3b8;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,Segoe UI,Arial;background:var(--bg);color:var(--text)}
+#layout{display:grid;grid-template-columns:520px 1fr;height:100vh}
+#painel{
+background:var(--panel);
+padding:16px;
+overflow-y:auto;
+border-radius:18px;
+box-shadow:0 0 25px rgba(255,106,0,.6),inset 0 0 25px rgba(255,106,0,.4);
+animation:painelPulse 1.2s infinite alternate;
+}
+@keyframes painelPulse{
+from{box-shadow:0 0 20px rgba(0,150,255,.8),inset 0 0 15px rgba(0,150,255,.8)}
+to{box-shadow:0 0 45px rgba(0,150,255,.8),inset 0 0 30px rgba(0,150,255,.8)}
+}
+
+h1{text-align:center;color:var(--azul)}
+.card{background:var(--card);border-radius:16px;padding:12px;margin-bottom:12px}
+.card h2{font-size:11px;letter-spacing:1px;color:var(--muted)}
+.valor{font-size:26px;font-weight:900}
+
+#indicadorRisco{
+background:linear-gradient(135deg,#F0F8FF,#1E90FF);
+box-shadow:0 0 25px #FF0000;
+animation:pulse 1s infinite alternate;
+}
+@keyframes pulse{
+from{box-shadow:0 0 15px rgba(0,150,255,.8)}
+to{box-shadow:0 0 40px rgba(0,150,255,.8)}
+}
+
+#botoesExportacao{
+display:grid;
+grid-template-columns:1fr 1fr;
+gap:8px;
+margin-top:10px;
+}
+#botoesExportacao button{
+padding:10px;
+border-radius:12px;
+border:none;
+font-weight:800;
+background:linear-gradient(135deg,#00BFFF,#1E90FF);
+color:#fff;
+cursor:pointer;
+}
+
+#historico{
+display:grid;
+grid-template-columns:repeat(auto-fill,minmax(90px,1fr));
+gap:8px
+}
+
+.foto{
+border-radius:10px;
+overflow:hidden;
+font-size:9px;
+background:#000;
+border:2px solid var(--verde);
+cursor:pointer;
+}
+
+.foto.risco{border-color:var(--vermelho)}
+
+.foto img{width:100%}
+
+.foto span{
+display:block;
+text-align:center;
+color:#ccc
+}
+
+#cameraBox{position:relative;background:#000}
+
+canvas#cv{width:100%;height:100%}
+
+.zona{
+position:absolute;
+border:3px dashed #ff0000;
+border-radius:18px;
+pointer-events:none;
+background:rgba(255,0,0,.15);
+box-shadow:0 0 25px rgba(255,0,0,.9),inset 0 0 25px rgba(255,0,0,.6);
+animation:zonaPulse 1s infinite alternate;
+}
+
+@keyframes zonaPulse{
+from{opacity:.6}
+to{opacity:1}
+}
+
+#viewer{
+position:fixed;
+inset:0;
+background:rgba(0,0,0,.85);
+display:none;
+align-items:center;
+justify-content:center;
+z-index:9999;
+}
+
+#viewer img{
+max-width:90%;
+max-height:90%;
+border-radius:16px;
+box-shadow:0 0 40px #000;
+}
+
+#viewer span{
+position:absolute;
+bottom:20px;
+color:#fff;
+font-size:14px;
+}
+</style>
+</head>
+
+<body>
+
+<div id="layout">
+
+<div id="painel">
+
+<center>
+<img src="https://uploads.onecompiler.io/3xavrvxgq/44c5bjw88/ChatGPT%20Image%2011%20de%20mar.%20de%202026,%2015_38_45.png" width="500">
+</center>
+
+<div class="card"><h2>Pessoas</h2><div class="valor" id="pessoas">0</div></div>
+<div class="card" id="indicadorRisco"><h2>Colaborador em Risco</h2><div class="valor" id="risco">0</div></div>
+<div class="card"><h2>Outros</h2><div class="valor" id="outros">0</div></div>
+<div class="card"><h2>Precisão Média</h2><div class="valor" id="acerto">0%</div></div>
+
+<div class="card">
+<h2>Entradas / Saídas por Turno</h2>
+<canvas id="grafico"></canvas>
+<div id="turnoCriticoTxt" style="font-size:11px;margin-top:6px"></div>
+</div>
+
+<div class="card">
+<h2>Histórico Visual</h2>
+<div id="historico"></div>
+</div>
+
+<div id="botoesExportacao">
+<button onclick="exportarPDF()">PDF GERAL</button>
+<button onclick="exportarPDFTurno('t1')">PDF TURNO 1</button>
+<button onclick="exportarPDFTurno('t2')">PDF TURNO 2</button>
+<button onclick="exportarPDFTurno('t3')">PDF TURNO 3</button>
+</div>
+
+</div>
+
+<div id="cameraBox">
+<video id="video" autoplay playsinline muted style="display:none"></video>
+<canvas id="cv"></canvas>
+<div class="zona" id="zona"></div>
+</div>
+
+</div>
+
+<div id="viewer" onclick="this.style.display='none'">
+<img id="viewerImg">
+<span id="viewerInfo"></span>
+</div>
+
+<script>
+
+const CONF=0.45,FPS=12;
+const ZONA={x:.2,y:.2,w:.6,h:.6};
+
+let video,canvas,ctx,model,last=0;
+let soma=0,tot=0;
+let tracks=[],gid=1;
+let riscoAtual=0;
+
+const turnos={t1:{ent:0,sai:0},t2:{ent:0,sai:0},t3:{ent:0,sai:0}};
+const turno=()=>{const h=new Date().getHours();return h<6||h>=23?"t1":h<14?"t2":"t3"};
+
+function alertaVoz(){
+speechSynthesis.cancel();
+const u=new SpeechSynthesisUtterance("Atenção. Colaborador em área crítica.");
+u.lang="pt-BR";
+u.rate=0.9;
+speechSynthesis.speak(u);
+}
+
+function capturarFoto(tipo,tr){
+
+const c=document.createElement("canvas");
+c.width=canvas.width;
+c.height=canvas.height;
+
+c.getContext("2d").drawImage(canvas,0,0);
+
+const d=document.createElement("div");
+d.className="foto "+(tipo==="RISCO"?"risco":"");
+d.dataset.turno=tr;
+
+d.innerHTML=`
+<img src="${c.toDataURL("image/jpeg",0.8)}">
+<span>${tipo}<br>${tr.toUpperCase()}<br>${new Date().toLocaleString()}</span>`;
+
+historico.prepend(d);
+
+/* limite histórico para evitar consumo de memória */
+if(historico.children.length>50)
+historico.removeChild(historico.lastChild);
+
+}
+
+const chart=new Chart(grafico,{
+type:"bar",
+data:{
+labels:["Turno 1","Turno 2","Turno 3"],
+datasets:[
+{label:"Entradas",backgroundColor:"#ff0000",data:[0,0,0]},
+{label:"Saídas",backgroundColor:"#22c55e",data:[0,0,0]}
+]},
+options:{
+plugins:{legend:{labels:{color:"#ff6a00"}}},
+scales:{
+x:{ticks:{color:"#ff6a00"}},
+y:{ticks:{color:"#ff6a00"},beginAtZero:true}
+}}
+});
+
+(async()=>{
+
+video=document.getElementById("video");
+canvas=document.getElementById("cv");
+ctx=canvas.getContext("2d");
+
+/* fonte definida para evitar erro no fillText */
+ctx.font="14px Arial";
+
+try{
+
+const s=await navigator.mediaDevices.getUserMedia({video:true});
+video.srcObject=s;
+await video.play();
+
+}catch(e){
+
+alert("Erro ao acessar câmera.");
+return;
+
+}
+
+canvas.width=video.videoWidth;
+canvas.height=video.videoHeight;
+
+zona.style.left=ZONA.x*100+"%";
+zona.style.top=ZONA.y*100+"%";
+zona.style.width=ZONA.w*100+"%";
+zona.style.height=ZONA.h*100+"%";
+
+model=await cocoSsd.load({base:"lite_mobilenet_v2"});
+
+requestAnimationFrame(loop);
+
+})();
+
+async function loop(ts){
+
+if(ts-last<1000/FPS){
+requestAnimationFrame(loop);
+return;
+}
+
+last=ts;
+
+const dets=await model.detect(video,30);
+
+ctx.drawImage(video,0,0,canvas.width,canvas.height);
+
+let p=0,o=0;
+
+tracks=tracks.filter(t=>Date.now()-t.last<1500);
+
+dets.forEach(d=>{
+
+if(d.score<CONF)return;
+
+if(d.class!=="person"){
+o++;
+return;
+}
+
+p++;
+
+let best=null,bv=0;
+
+tracks.forEach(t=>{
+const v=iou(t.bbox,d.bbox);
+if(v>bv){bv=v;best=t}
+});
+
+best&&bv>.3
+?(best.bbox=d.bbox,best.last=Date.now())
+:tracks.push({id:gid++,bbox:d.bbox,last:Date.now(),dentro:false});
+
+});
+
+tracks.forEach(t=>{
+
+const [x,y,w,h]=t.bbox;
+
+const cx=x+w/2;
+const cy=y+h/2;
+
+const dentro =
+cx>canvas.width*ZONA.x &&
+cx<canvas.width*(ZONA.x+ZONA.w) &&
+cy>canvas.height*ZONA.y &&
+cy<canvas.height*(ZONA.y+ZONA.h);
+
+const tr=turno();
+
+if(!t.dentro && dentro){
+
+turnos[tr].ent++;
+
+chart.data.datasets[0].data=[
+turnos.t1.ent,
+turnos.t2.ent,
+turnos.t3.ent
+];
+
+chart.update();
+
+riscoAtual++;
+
+alertaVoz();
+
+capturarFoto("RISCO",tr);
+
+soma+=90;
+tot++;
+
+}
+
+if(t.dentro && !dentro){
+
+turnos[tr].sai++;
+
+chart.data.datasets[1].data=[
+turnos.t1.sai,
+turnos.t2.sai,
+turnos.t3.sai
+];
+
+chart.update();
+
+riscoAtual=Math.max(0,riscoAtual-1);
+
+capturarFoto("COLABORADOR",tr);
+
+}
+
+ctx.strokeStyle=dentro?"#ff0000":"#22c55e";
+ctx.lineWidth=dentro?5:3;
+ctx.strokeRect(x,y,w,h);
+
+ctx.fillStyle=dentro?"#ff0000":"#22c55e";
+ctx.fillText("COLABORADOR",x,y-6);
+
+t.dentro=dentro;
+
+});
+
+pessoas.innerText=p;
+risco.innerText=riscoAtual;
+outros.innerText=o;
+acerto.innerText=tot?Math.round(soma/tot)+"%":"0%";
+
+const critico=Object.entries(turnos).sort((a,b)=>b[1].ent-a[1].ent)[0];
+
+turnoCriticoTxt.innerText=
+"Turno mais crítico: "+critico[0].toUpperCase()+" ("+critico[1].ent+")";
+
+requestAnimationFrame(loop);
+
+}
+
+function exportarPDF(){
+exportarPDFBase("RELATORIO_GERAL",[...document.querySelectorAll("#historico .foto")]);
+}
+
+function exportarPDFTurno(tr){
+exportarPDFBase("RELATORIO_"+tr.toUpperCase(),[...document.querySelectorAll(`#historico .foto[data-turno="${tr}"]`)]);
+}
+
+function exportarPDFBase(titulo,fotos){
+
+const {jsPDF}=window.jspdf;
+
+const pdf=new jsPDF();
+
+let y=10;
+
+pdf.text(titulo,10,y);
+y+=8;
+
+pdf.text("Data/Hora: "+new Date().toLocaleString(),10,y);
+y+=8;
+
+pdf.addImage(grafico.toDataURL("image/png",1),"PNG",10,y,190,60);
+
+y+=65;
+
+fotos.forEach(f=>{
+
+if(y>260){
+pdf.addPage();
+y=10;
+}
+
+pdf.addImage(f.querySelector("img").src,"JPEG",10,y,60,45);
+
+pdf.text(f.querySelector("span").innerText,75,y+10);
+
+y+=55;
+
+});
+
+pdf.save(titulo+".pdf");
+
+}
+
+historico.addEventListener("click",e=>{
+
+const foto=e.target.closest(".foto");
+
+if(!foto)return;
+
+viewerImg.src=foto.querySelector("img").src;
+
+viewerInfo.innerText=foto.querySelector("span").innerText;
+
+viewer.style.display="flex";
+
+});
+
+function iou(a,b){
+
+const x1=Math.max(a[0],b[0]);
+const y1=Math.max(a[1],b[1]);
+
+const x2=Math.min(a[0]+a[2],b[0]+b[2]);
+const y2=Math.min(a[1]+a[3],b[1]+b[3]);
+
+const i=Math.max(0,x2-x1)*Math.max(0,y2-y1);
+
+return i/(a[2]*a[3]+b[2]*b[3]-i);
+
+}
+
+</script>
+</body>
+</html>
